@@ -1167,17 +1167,18 @@ function sheetHTML(ctx) {
       if (open) rows.push(kv('在誰身上', i.holder));
       rows.push(kv('誰記的', i.seed ? `${i.by}（補記）` : `${i.by} · ${md(i.t)} ${hm(i.t)}`));
       b += group('', rows.join(''));
+      // 動作放在狀態下面、紀錄上面；常用的排前面：賣掉了、又打到了、報廢、轉給別人、留著自己用
+      const acts = [];
+      // 每個動作底下一行說明
+      const actRow = (a, t, sub) => `<button class="cell tap act" type="button" data-act="${a}" data-item="${i.id}"><span class="main"><span class="t">${t}</span><span class="s">${sub}</span></span></button>`;
+      if (open && loot && mineItem(i)) acts.push(actRow('sell', '賣掉了', '賣到的錢，有份的人平分'), actRow('more', '又打到了', '同一批人又打到一樣的，加到這件的數量'), actRow('scrap', '報廢', '不值錢了或用不到，不賣也不分錢'), actRow('move', '轉給別人', '換別人拿著去賣，不動到錢'), actRow('keep', '留著自己用', '有份的人自己留下，講好價錢分給其他人'));
+      if (open && !loot && mineItem(i)) acts.push(`<button class="cell tap act" type="button" data-act="hand" data-item="${i.id}">已交給 ${esc(i.owners[0])}</button>`);
+      if (acts.length) b += group('', acts.join(''));
       const mores = S.entries.filter(e => e.itemId === i.id && e.type === 'more' && !e.voided), addN = mores.reduce((s, e) => s + e.qty, 0);
       if (mores.length) b += group('又打到紀錄', mores.map(e => `<button class="cell tap" type="button" data-act="rec" data-id="${e.id}"><span class="main"><span class="t">又打到 ${e.qty} ${u}</span><span class="s">${whenFull(e)} · ${esc(e.by)} 記的</span></span>${CHEV}</button>`).join(''), `新增時 ${i.qty - addN} ${u}，又打到 ${addN} ${u}，一共 ${i.qty} ${u}。`);
       if (ss.length) b += group('處理紀錄', ss.map(e => `<button class="cell tap" type="button" data-act="rec" data-id="${e.id}"><span class="main"><span class="t">${e.scrap ? '報廢' : e.kept ? `${esc(e.from)} 留著用` : '賣掉'} ${e.qty || 1} ${u}</span><span class="s">${whenFull(e)} · ${e.scrap ? '不分錢' : e.kept ? '講好的價錢' : `錢在 ${esc(e.from)} 身上`}</span></span><span class="s rr">${e.scrap ? '' : money(e.amt, e.cur) + perUnitLine(e)}</span>${CHEV}</button>`).join(''));
       const mvs = S.entries.filter(e => e.itemId === i.id && e.type === 'move' && !e.voided);
       if (mvs.length) b += group('轉手紀錄', mvs.map(e => `<button class="cell tap" type="button" data-act="rec" data-id="${e.id}"><span class="main"><span class="t">${esc(e.from)} → ${esc(e.to[0])}</span><span class="s">${md(e.t)} ${hm(e.t)} · ${esc(e.by)} 記的</span></span>${CHEV}</button>`).join(''));
-      const acts = [];
-      // 每個動作底下一行說明
-      const actRow = (a, t, sub) => `<button class="cell tap act" type="button" data-act="${a}" data-item="${i.id}"><span class="main"><span class="t">${t}</span><span class="s">${sub}</span></span></button>`;
-      if (open && loot && mineItem(i)) acts.push(actRow('more', '又打到了', '同一批人又打到一樣的，加到這件的數量'), actRow('sell', '賣掉了', '賣到的錢，有份的人平分'), actRow('keep', '留著自己用', '有份的人自己留下，講好價錢分給其他人'), actRow('move', '轉給別人', '換別人拿著去賣，不動到錢'), actRow('scrap', '報廢', '不值錢了或用不到，不賣也不分錢'));
-      if (open && !loot && mineItem(i)) acts.push(`<button class="cell tap act" type="button" data-act="hand" data-item="${i.id}">已交給 ${esc(i.owners[0])}</button>`);
-      if (acts.length) b += group('', acts.join(''));
       if (canVoidItem(i)) b += group('', `<button class="cell tap danger" type="button" data-act="void" data-item="${i.id}">作廢這件物品</button>`);
       return shell(esc(i.name), b, { left: '', right: '完成' });
     }
