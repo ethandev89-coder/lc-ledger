@@ -334,11 +334,13 @@ const KEY_STORE = 'zhangben-key';
 let KEY = '';
 let M = [];      // 人：每個人一個專屬網址
 let AL = {};     // 同一個人的其他角色 → 那個人；用同一個網址切換，錢每一隻分開算
+let MG = new Set(); // 其他角色裡，錢跟那個人合在一起算的：算錢時當成那個人，不用切換
 let NAMES = [];  // 選人時列出的名字：每個人後面接他的其他角色
 const who = n => Object.prototype.hasOwnProperty.call(AL, n) ? AL[n] : n;
+const purse = n => (MG.has(n) ? who(n) : n); // 算錢用的名字
 const isMe = n => who(n) === S.me;
-// 這個網址能用的角色（自己＋其他角色）；S.as = 現在用哪一隻記帳，首頁只算這一隻的錢
-const myChars = () => [S.me, ...Object.keys(AL).filter(a => AL[a] === S.me)];
+// 這個網址能用的角色（自己＋其他角色，錢合在一起算的不算）；S.as = 現在用哪一隻記帳，首頁只算這一隻的錢
+const myChars = () => [S.me, ...Object.keys(AL).filter(a => AL[a] === S.me && !MG.has(a))];
 const AS_STORE = 'zhangben-as';
 const CUR = { tb: '天幣', nt: '台幣' };
 const TZ = 'Asia/Taipei';
@@ -382,7 +384,8 @@ async function api(action, body) {
 function applyData(d) {
   S.me = d.me; M = d.members; S.seen = { [d.me]: d.seen || '' }; S.admin = !!d.admin; S.agree = d.agree !== false;
   AL = d.alias && typeof d.alias === 'object' ? d.alias : {};
-  NAMES = M.flatMap(p => [p, ...Object.keys(AL).filter(a => AL[a] === p)]);
+  MG = new Set(Array.isArray(d.merged) ? d.merged.filter(a => Object.prototype.hasOwnProperty.call(AL, a)) : []);
+  NAMES =M.flatMap(p => [p, ...Object.keys(AL).filter(a => AL[a] === p)]);
   let as = S.as;
   if (!as) { try { as = localStorage.getItem(AS_STORE) || ''; } catch (_) { as = ''; } }
   S.as = myChars().includes(as) ? as : d.me;
@@ -475,10 +478,11 @@ function shares(e) {
   return m;
 }
 // 一筆帳讓誰欠誰：[債主, 欠錢的那隻, 金額]，每一隻角色分開算。代購金在「結算」之前不算進來
+// 錢合在一起算的角色當成那個人；同一個人自己跟自己的不算
 function rawFlows(e) {
   if (e.type === 'order' || e.type === 'obuy' || e.type === 'deliver' || e.type === 'move' || e.type === 'more') return [];
-  if (e.type === 'split') return [...shares(e)].filter(([p, v]) => p !== e.from && v).map(([p, v]) => [p, e.from, v]);
-  return e.amt ? [[e.from, e.to[0], e.amt]] : [];
+  const fs = e.type === 'split' ? [...shares(e)].filter(([p, v]) => p !== e.from && v).map(([p, v]) => [p, e.from, v]) : e.amt ? [[e.from, e.to[0], e.amt]] : [];
+  return fs.map(([c, d, v]) => [purse(c), purse(d), v]).filter(([c, d]) => c !== d);
 }
 // 新記的帳還在等人同意時不算錢；別人申請作廢的，同意作廢之前照算
 const flows = e => (e.wait && e.wait.length && !e.voidReq ? [] : rawFlows(e));
@@ -569,7 +573,7 @@ const waitingOthers = e => !e.voided && waitOf(e).length > 0 && !waitOf(e).some(
 const needAgree = e => (S.admin || !S.agree ? [] : [...new Set(rawFlows(e).filter(([c, d]) => !isMe(d) && who(c) !== who(d)).map(([, d]) => d))]);
 const needAgreeVoid = e => (S.admin || !S.agree ? [] : [...new Set(rawFlows(e).filter(([c, d]) => !isMe(c) && who(c) !== who(d)).map(([c]) => c))]);
 // 轉了還沒同意的錢：a 轉給 b、等 b 同意的金額
-const pendRepay = (a, b, cur) => S.entries.filter(e => isPending(e) && e.type === 'repay' && e.from === a && e.to[0] === b && e.cur === cur).reduce((s, e) => s + e.amt, 0);
+const pendRepay = (a, b, cur) => S.entries.filter(e => isPending(e) && e.type === 'repay' && purse(e.from) === purse(a) && purse(e.to[0]) === purse(b) && e.cur === cur).reduce((s, e) => s + e.amt, 0);
 const pendT = e => (e.voidReq ? e.voidReq.t : e.t);
 const agreeNote = e => { const w = needAgree(e); return w.length ? `要 ${w.join('、')} 同意才會算進金額。` : ''; };
 const doneMsg = (e, plain) => { const w = needAgree(e); return w.length ? `記好了，等 ${w.join('、')} 同意` : plain; };
@@ -633,7 +637,7 @@ function effect(e, full) {
 }
 // 從「我」的角度說這筆是什麼意思
 function myView(e, me) {
-  const f = v => moneyFull(v, e.cur), im = p => p === me; // 只有現在這一隻算「你」；其他角色的錢分開算
+  const f = v => moneyFull(v, e.cur), im = p => purse(p) === purse(me); // 現在這一隻（和錢合在一起算的角色）算「你」；其他角色的錢分開算
   switch (e.type) {
     case 'loan': return im(e.from) ? `${e.to[0]} 欠你 ${f(e.amt)}` : im(e.to[0]) ? `你欠 ${e.from} ${f(e.amt)}` : '';
     case 'repay': return im(e.from) ? `你還了 ${e.to[0]} ${f(e.amt)}` : im(e.to[0]) ? `${e.from} 還了你 ${f(e.amt)}` : '';
@@ -708,7 +712,7 @@ function vLedger() {
   // 合計：每一隻角色都算進來，同一個人的兩隻之間的帳也算；兩個方向都有時寫收支相抵後的數字
   const pay = rows.reduce((s, r) => s + (r.tb < 0 ? -r.tb : 0), 0), recv = rows.reduce((s, r) => s + (r.tb > 0 ? r.tb : 0), 0), net = recv - pay;
   const ntNet = rows.reduce((s, r) => s + r.nt, 0);
-  const orders = S.entries.filter(e => orderShown(e) && (e.from === A || e.to[0] === A));
+  const orders = S.entries.filter(e => orderShown(e) && (purse(e.from) === purse(A) || purse(e.to[0]) === purse(A)));
   const openItems = S.items.filter(i => itemOpen(i) && mineItem(i)).length;
   const nc = newCounts(S.me);
   let h = a2hsTip();
@@ -755,7 +759,7 @@ function prow(y, v, cur) {
 }
 // 代購的按鈕：首頁的代購卡和代購明細都用這一組
 function orderActs(o) {
-  const u = unitOf(o.item), agentMe = o.to[0] === S.as, undel = boughtOf(o) - deliveredOf(o), ended = !!endOf(o);
+  const u = unitOf(o.item), agentMe = purse(o.to[0]) === purse(S.as), undel = boughtOf(o) - deliveredOf(o), ended = !!endOf(o);
   let acts = '';
   if (agentMe) {
     if (!ended) acts += `<button class="btn btn-fill btn-sm" type="button" data-act="o-buy" data-id="${o.id}">收了一批</button>`;
@@ -767,7 +771,7 @@ function orderActs(o) {
   return acts;
 }
 function orderCell(o) {
-  const u = unitOf(o.item), agent = o.to[0], buyer = o.from, mf = v => money(v, o.cur), agentMe = agent === S.as;
+  const u = unitOf(o.item), agent = o.to[0], buyer = o.from, mf = v => money(v, o.cur), agentMe = purse(agent) === purse(S.as);
   const sp = spentOf(o), left = o.amt - sp, bought = boughtOf(o), undel = bought - deliveredOf(o), ended = !!endOf(o);
   const pct = Math.min(100, o.amt ? sp / o.amt * 100 : 0);
   const acts = orderActs(o);
@@ -937,7 +941,7 @@ function formHTML(ctx) {
   if (type === 'iscrap' || type === 'imore') {
     // 報廢、又打到：人照那件物品，不用選
   } else if (L.me) {
-    const others = NAMES.filter(p => p !== S.as);
+    const others = NAMES.filter(p => purse(p) !== purse(S.as));
     h += group('', L.me === 'to' ? `<div class="cell pick"><span class="k">${L.from}</span>${seg('from', others, d.from)}</div>` : `<div class="cell pick"><span class="k">${L.to}</span>${seg('to', others, d.to[0] || '')}</div>`);
   } else if (L.to && !L.multi) {
     h += group('', `<div class="cell pick"><span class="k">${L.from}</span>${seg('from', fromList, d.from)}</div><div class="cell pick"><span class="k">${L.to}</span>${seg('to', NAMES, d.to[0] || '')}</div>`);
@@ -1009,6 +1013,7 @@ function draftEval(ctx) {
   else if (L.multi) e = { type: 'split', from: d.from, to: d.to.slice(), qty };
   else {
     if (d.to[0] === d.from) return { need: '兩邊不能是同一個角色' };
+    if (purse(d.to[0]) === purse(d.from)) return { need: `${d.from} 和 ${d.to[0]} 的錢合在一起算，不用記` };
     e = { type: L.as || type, from: d.from, to: [d.to[0]] };
     if (type === 'buy' && qty > 1) e.qty = qty;
   }
@@ -1017,7 +1022,7 @@ function draftEval(ctx) {
   Object.assign(e, { amt: per ? a0 * qty : a0, cur: d.cur, item });
   if (!e.amt) return { need: `還沒填：${per ? `每${Q.u}多少` : L.amt}`, field: 'amt' };
   // 直接記「賣掉分錢」時才擋；新增過的東西就算只有一個人有份，也要能記賣掉，東西才會從清單上收起來
-  if (type === 'sell' && e.to.every(p => p === e.from)) return { need: '只有錢在他身上的那隻有份，不用分錢' };
+  if (type === 'sell' && e.to.every(p => purse(p) === purse(e.from))) return { need: e.to.every(p => p === e.from) ? '只有錢在他身上的那隻有份，不用分錢' : '有份的錢都跟錢在他身上的那隻合在一起算，不用分錢' };
   let prev;
   if (type === 'order') prev = `${e.to[0]} 先拿著 ${e.from} 的代購金 ${moneyFull(e.amt, e.cur)}，收「${item}」用；每收一批照實際價錢扣，收完再結算。`;
   else {
@@ -1586,7 +1591,7 @@ sheet.addEventListener('change', ev => {
     const L = LABELS[SH.type];
     if (L.to && !L.multi && (tg.name === 'from' || tg.name === 'to')) {
       const f = sheet.querySelector('input[name="from"]:checked'), to = sheet.querySelector('input[name="to"]:checked');
-      if (f && to && f.value === to.value) {
+      if (f && to && purse(f.value) === purse(to.value)) {
         const other = M.find(p => who(p) !== who(tg.value)) || NAMES.find(p => p !== tg.value), side = tg.name === 'from' ? 'to' : 'from';
         const el = [...sheet.querySelectorAll(`input[name="${side}"]`)].find(x => x.value === other);
         if (el) el.checked = true;
