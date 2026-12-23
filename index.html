@@ -293,6 +293,8 @@ button.cell { border: 0; background: none; text-align: left; cursor: pointer; }
 .t b { font-weight: 600; }
 .ps b { white-space: nowrap; }
 .pw { display: block; margin-top: 2px; color: var(--orange-t); }
+body.ro #fab,body.ro [data-act="settle"],body.ro [data-act="o-buy"],body.ro [data-act="o-deliver"],body.ro [data-act="o-end"],body.ro [data-act="agree-yes"],body.ro [data-act="agree-no"],body.ro [data-act="agree-back"],body.ro [data-act="void"],body.ro [data-act="hand"],body.ro [data-act="sell"],body.ro [data-act="more"],body.ro [data-act="scrap"],body.ro [data-act="move"],body.ro [data-act="keep"]{display:none!important}
+body.ro .grp:has([data-act="agree-yes"],[data-act="agree-no"],[data-act="agree-back"],[data-act="void"],[data-act="hand"],[data-act="sell"],[data-act="more"],[data-act="scrap"],[data-act="move"],[data-act="keep"]){display:none!important}
 </style>
 </head>
 <body>
@@ -382,7 +384,7 @@ async function api(action, body) {
   return data;
 }
 function applyData(d) {
-  S.me = d.me; M = d.members; S.seen = { [d.me]: d.seen || '' }; S.admin = !!d.admin; S.agree = d.agree !== false;
+  S.me = d.me; M = d.members; S.seen = { [d.me]: d.seen || '' }; S.admin = !!d.admin; S.ro = !!d.readonly; document.body.classList.toggle('ro', S.ro); S.agree = d.agree !== false;
   AL = d.alias && typeof d.alias === 'object' ? d.alias : {};
   MG = new Set(Array.isArray(d.merged) ? d.merged.filter(a => Object.prototype.hasOwnProperty.call(AL, a)) : []);
   NAMES =M.flatMap(p => [p, ...Object.keys(AL).filter(a => AL[a] === p)]);
@@ -746,6 +748,7 @@ function vLedger() {
   if (openItems) links.push(`<button class="cell tap ic-row" type="button" data-act="tab" data-tab="items">${ico('gem', 'orange')}<span class="main"><span class="t">還沒處理的物品</span></span><span class="s">${openItems} 件</span>${CHEV}</button>`);
   if (links.length) h += group('', links.join(''));
   if (orders.length) h += group('代購中', orders.map(orderCell).join(''), '代購金在結算前不算在上面的錢裡；收完按「結算」，剩下或超過的錢才會算進來。');
+  if (S.ro) return h;
   h += `<p class="foot">${!S.agree ? '記了就算，不用等對方同意。' : S.admin ? '你記的馬上算。別人記的如果對你不利，要你同意才算進金額。' : '會讓別人要多給或少收的，要對方同意才算進金額；其他的記下就算數。'}記錯了就到「紀錄」點那一筆。</p>`;
   return h;
 }
@@ -794,7 +797,7 @@ function vItems() {
   let h = group('還沒處理', open.length ? open.map(itemCell).join('') : '<div class="cell"><span class="s">物品都處理完了。打到寶時按右下角的「＋」。</span></div>');
   // 已處理：同一種合成一列（點進去看每一批），只有一批的照舊一列；照名稱排
   if (done.length) h += group('已處理', doneGroups(done).map(g => (g.items.length > 1 ? groupCell(g) : itemCell(g.items[0]))).join(''));
-  h += '<p class="foot">物品賣掉之前不算錢。點一下物品，可以記「賣掉了」或「留著自己用」。同一種物品可以分好幾次賣，每次記那次的價錢。</p>';
+  if (!S.ro) h += '<p class="foot">物品賣掉之前不算錢。點一下物品，可以記「賣掉了」或「留著自己用」。同一種物品可以分好幾次賣，每次記那次的價錢。</p>';
   return h;
 }
 function itemCell(i) {
@@ -850,7 +853,7 @@ function vLog() {
   const flush = () => { if (buf.length) h += group(esc(dayLabel(buf[0].t)), buf.map(logCell).join('')); buf = []; };
   for (const x of ev) { const k = dayKey(x.t); if (k !== key) { flush(); key = k; } buf.push(x); }
   flush();
-  h += '<p class="foot">點一下可以看詳情或作廢。標「新」的，是對方在你上次看紀錄之後新增或作廢的。</p>';
+  h += '<p class="foot">' + (S.ro ? '點一下可以看詳情。' : '點一下可以看詳情或作廢。') + '標「新」的，是對方在你上次看紀錄之後新增或作廢的。</p>';
   return h;
 }
 const waitBadge = x => {
