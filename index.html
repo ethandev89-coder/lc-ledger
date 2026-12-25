@@ -145,6 +145,9 @@ button.cell { border: 0; background: none; text-align: left; cursor: pointer; }
 .kv .k { flex: none; }
 .kv .v { flex: 1; min-width: 0; text-align: right; color: var(--label-2); }
 .kv .v.strong { color: var(--label); font-weight: 600; }
+.kv .shr { display: grid; grid-template-columns: max-content auto; justify-content: end; gap: 5px 16px; }
+.shr span:nth-child(odd) { text-align: left; }
+.shr span:nth-child(even) { font-variant-numeric: tabular-nums; }
 .r { flex: none; margin-left: 4px; text-align: right; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .r.dim { color: var(--label-2); font-weight: 500; }
 .r2 { display: block; margin-top: 1px; font-size: 13px; font-weight: 400; color: var(--label-2); }
@@ -694,6 +697,8 @@ const CHEV = '<svg class="chev" viewBox="0 0 8 14" width="8" height="14" aria-hi
 const TYPE_UI = { loan: ['up', 'blue'], repay: ['down', 'green'], buy: ['bag', 'purple'], order: ['cart', 'indigo'], obuy: ['cart', 'indigo'], deliver: ['box', 'indigo'], oend: ['check', 'indigo'], move: ['box', 'orange'], more: ['gem', 'orange'], split: ['gem', 'orange'] };
 const group = (head, body, foot) => `<div class="grp">${head ? `<div class="grp-h">${head}</div>` : ''}<div class="grp-b">${body}</div>${foot ? `<div class="grp-f">${foot}</div>` : ''}</div>`;
 const kv = (k, v, vc = '') => `<div class="cell kv"><span class="k">${esc(k)}</span><span class="v ${vc}">${esc(v)}</span></div>`;
+// 分寶：每個有份的人各分到多少（跟算欠款同一個 shares，除不盡的零頭也一樣）
+const shareRow = e => `<div class="cell kv"><span class="k">誰有份</span><span class="v shr">${[...shares(e)].map(([p, v]) => `<span>${esc(p)}</span><span>${moneyFull(v, e.cur)}</span>`).join('')}</span></div>`;
 const seg = (name, list, sel, lab = x => x) => `<div class="segc${list.length > 4 ? ' many' : ''}" role="radiogroup">${list.map((p, i) => `<label><input type="radio" name="${name}" id="${name}-${i}" value="${esc(p)}"${p === sel ? ' checked' : ''}><span>${esc(lab(p))}</span></label>`).join('')}</div>`;
 // 名字後面的小註記：（你）、（你的角色）；別人的角色關係不顯示
 const tagOf = p => p === S.as ? '（你）' : isMe(p) ? '（你的角色）' : '';
@@ -1254,6 +1259,7 @@ function sheetHTML(ctx) {
       if (partMove(e)) rows.push(kv('數量', `${e.qty} ${unitOf(e.item)}`));
       const pu = perUnit(e);
       if (pu) rows.push(kv(pu.k, (pu.about ? '約 ' : '') + moneyFull(pu.v, e.cur)));
+      if (e.type === 'split' && !e.scrap && !e.kept) rows.push(shareRow(e));
       if (mv) rows.push(kv('對你來說', mv));
       else if (eff) rows.push(kv('內容', eff));
       if (e.note) rows.push(kv('備註', e.note));
