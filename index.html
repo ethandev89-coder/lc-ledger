@@ -294,6 +294,8 @@ button.cell { border: 0; background: none; text-align: left; cursor: pointer; }
 .ps b { white-space: nowrap; }
 .pw { display: block; margin-top: 2px; color: var(--orange-t); }
 body.ro #fab,body.ro [data-act="settle"],body.ro [data-act="o-buy"],body.ro [data-act="o-deliver"],body.ro [data-act="o-end"],body.ro [data-act="agree-yes"],body.ro [data-act="agree-no"],body.ro [data-act="agree-back"],body.ro [data-act="void"],body.ro [data-act="hand"],body.ro [data-act="sell"],body.ro [data-act="more"],body.ro [data-act="scrap"],body.ro [data-act="move"],body.ro [data-act="keep"]{display:none!important}
+body.own [data-act="settle"],body.own [data-act="o-buy"],body.own [data-act="o-deliver"],body.own [data-act="o-end"],body.own [data-act="agree-yes"],body.own [data-act="agree-no"],body.own [data-act="agree-back"],body.own [data-act="hand"]{display:none!important}
+body.own .grp:has([data-act="agree-yes"],[data-act="agree-no"],[data-act="agree-back"],[data-act="hand"]){display:none!important}
 body.ro .grp:has([data-act="agree-yes"],[data-act="agree-no"],[data-act="agree-back"],[data-act="void"],[data-act="hand"],[data-act="sell"],[data-act="more"],[data-act="scrap"],[data-act="move"],[data-act="keep"]){display:none!important}
 </style>
 </head>
@@ -384,7 +386,7 @@ async function api(action, body) {
   return data;
 }
 function applyData(d) {
-  S.me = d.me; M = d.members; S.seen = { [d.me]: d.seen || '' }; S.admin = !!d.admin; S.ro = !!d.readonly; document.body.classList.toggle('ro', S.ro); S.agree = d.agree !== false;
+  S.me = d.me; M = d.members; S.seen = { [d.me]: d.seen || '' }; S.admin = !!d.admin; S.ro = !!d.readonly; document.body.classList.toggle('ro', S.ro); S.own = !!d.own; document.body.classList.toggle('own', S.own); S.agree = d.agree !== false;
   AL = d.alias && typeof d.alias === 'object' ? d.alias : {};
   MG = new Set(Array.isArray(d.merged) ? d.merged.filter(a => Object.prototype.hasOwnProperty.call(AL, a)) : []);
   NAMES =M.flatMap(p => [p, ...Object.keys(AL).filter(a => AL[a] === p)]);
@@ -514,7 +516,9 @@ const salesOf = i => S.entries.filter(e => e.itemId === i.id && e.type === 'spli
 const partMove = e => e.type === 'move' && e.qty > 0;
 const movesOut = i => S.entries.filter(e => e.itemId === i.id && partMove(e) && !e.voided);
 const movedQ = i => movesOut(i).reduce((s, e) => s + e.qty, 0);
-const splitFrom = i => S.entries.find(e => partMove(e) && !e.voided && 'i' + e.id.slice(1) === i.id) || null;
+// 對方身上本來就有一件一樣的，轉過去的加到那件（into＝那件的編號），不另外算一件
+const splitFrom = i => S.entries.find(e => partMove(e) && !e.into && !e.voided && 'i' + e.id.slice(1) === i.id) || null;
+const movesIn = i => S.entries.filter(e => partMove(e) && e.into === i.id && !e.voided);
 const leftOf = i => i.qty - salesOf(i).reduce((s, e) => s + (e.qty || 1), 0) - movedQ(i);
 const itemOpen = i => i.status !== 'void' && (i.kind === 'loot' ? leftOf(i) > 0 : i.status === 'open');
 function soldSummary(i) {
@@ -533,12 +537,22 @@ const batchLocked = e => { const o = e.type === 'obuy' && findE(e.orderId); retu
 // 又打到的已經處理掉一部分（作廢後數量會比處理掉的還少）：要先作廢處理紀錄
 const moreLocked = e => { if (e.type !== 'more' || e.voided) return false; const it = findI(e.itemId); return !!it && it.status !== 'void' && leftOf(it) < e.qty; };
 // 只轉一部分的：轉過去的那件已經有紀錄，要先作廢那些
-const moveLocked = e => partMove(e) && !e.voided && S.entries.some(x => x.itemId === 'i' + e.id.slice(1) && !x.voided);
-const canVoidE = e => !e.voided && !e.voidReq && !isPending(e) && !orderLocked(e) && !batchLocked(e) && !moreLocked(e) && !moveLocked(e) && (isMe(e.by) || isMe(e.from) || e.to.some(isMe));
+const moveLocked = e => {
+  if (!partMove(e) || e.voided) return false;
+  if (e.into) { const it = findI(e.into); return !!it && it.status !== 'void' && leftOf(it) < e.qty; }
+  const nid = 'i' + e.id.slice(1);
+  return S.entries.some(x => !x.voided && (x.itemId === nid || x.into === nid));
+};
+// 只管自己那幾件的人（後台說 own:true）：只能動在自己身上的（不管誰新增、誰轉來的）；其他人不受影響
+const ownIt = i => !S.own || isMe(i.holder);
+const canVoidE = e => !e.voided && (!S.own || isMe(e.by)) && !e.voidReq && !isPending(e) && !orderLocked(e) && !batchLocked(e) && !moreLocked(e) && !moveLocked(e) && (isMe(e.by) || isMe(e.from) || e.to.some(isMe));
 const mineItem = i => isMe(i.by) || isMe(i.holder) || i.owners.some(isMe);
-const canVoidItem = i => i.kind === 'loot' && i.status !== 'void' && salesOf(i).length === 0 && !movesOut(i).length && !splitFrom(i) && (isMe(i.by) || isMe(i.holder) || i.owners.some(isMe));
+const canVoidItem = i => i.kind === 'loot' && ownIt(i) && (!S.own || isMe(i.by)) && (!S.own || !S.entries.some(e => !e.voided && (e.itemId === i.id || e.into === i.id) && !isMe(e.by))) && i.status !== 'void' && salesOf(i).length === 0 && !movesOut(i).length && !movesIn(i).length && !splitFrom(i) && (isMe(i.by) || isMe(i.holder) || i.owners.some(isMe));
 // 新增寶物時：名稱、在誰身上、誰有份都跟一件還沒處理完的一樣，就可以直接加到那件（有好幾件就加到最近新增的）
 const sameLoot = d => S.items.filter(i => i.kind === 'loot' && !i.direct && itemOpen(i) && mineItem(i) && i.name === d.item && i.holder === d.from && i.owners.length === d.to.length && i.owners.every(p => d.to.includes(p))).pop() || null;
+
+// 轉給別人時：對方身上有一件一樣的（名稱、誰有份都一樣，還沒處理完），就可以直接加到那件
+const sameAt = ctx => (ctx.d.from ? sameLoot({ item: ctx.item.name, from: ctx.d.from, to: ctx.item.owners }) : null);
 
 /* ---------- 新紀錄：對方在你上次看紀錄之後新增或作廢的 ---------- */
 function events() {
@@ -612,7 +626,7 @@ function effect(e, full) {
   switch (e.type) {
     case 'repay': return full ? `${e.from} 還 ${e.to[0]} ${f(e.amt)}` : '';
     case 'deliver': return '';
-    case 'move': return '';
+    case 'move': return e.into ? (full ? `加到 ${e.to[0]} 身上原本那件` : '加到原本那件') : '';
     case 'more': return full ? `加到原本那件：在 ${e.from} 身上，有份：${e.to.join('、')}` : `在 ${e.from} 身上 · ${e.to.length} 人有份`;
     case 'order': {
       if (e.voided) return '';
@@ -727,11 +741,11 @@ function vLedger() {
   if (pay || recv) {
     h += `<section class="hero" aria-label="天幣"><p class="k">${head}</p><p class="n ${cls(net)}">${money(Math.abs(net), 'tb')}<small>天幣</small></p>`;
     if (pay && recv) h += `<p class="nt">你要給 <b class="neg">${money(pay, 'tb')}</b> · 別人要給你 <b class="pos">${money(recv, 'tb')}</b></p>`;
-    if (tbRows.length > 1) h += '<p class="sumnote">這是合計，轉帳照下面每一行各自按</p>';
+    if (tbRows.length > 1) h += `<p class="sumnote">這是合計${S.own || S.ro ? '' : '，轉帳照下面每一行各自按'}</p>`;
     if (tbRows.length) h += `<div class="plist">${tbRows.map(r => prow(r.y, r.tb, 'tb')).join('')}</div>`;
     h += '</section>';
   } else if (!S.entries.length && !S.items.length) {
-    h += group('', `<div class="cell ic-row">${ico('plus', 'blue')}<span class="main"><span class="t">還沒有帳</span><span class="s">有人跟你借錢、打到寶，按右下角「＋」記下來</span></span></div>`);
+    h += group('', `<div class="cell ic-row">${ico('plus', 'blue')}<span class="main"><span class="t">還沒有帳</span><span class="s">${S.own ? '' : '有人跟你借錢、'}打到寶，按右下角「＋」記下來</span></span></div>`);
   } else {
     h += group('', `<div class="cell ic-row">${ico('check', 'green')}<span class="main"><span class="t">${ntRows.length ? '天幣都結清了' : '天幣、台幣都結清了'}</span>${orders.length ? '<span class="s">代購金另外算</span>' : ''}</span></div>`);
   }
@@ -936,7 +950,7 @@ function formHTML(ctx) {
     const ph = type === 'order' || type === 'buy' ? '打幾個字找官方名稱，例：鎧甲' : '打幾個字找官方名稱，例：31樓';
     h += group('', `<label class="cell field"><span class="k">${L.item}</span><input id="f-item" type="text" maxlength="30" autocomplete="off" placeholder="${ph}" value="${esc(d.item)}"></label><div class="cell sugg" id="f-sugg-cell" hidden><div class="sugg-h" id="f-sugg-h"></div><div class="qchips" id="f-sugg"></div></div>`, '<span id="f-item-hint"></span>');
   }
-  if (type === 'isell') h += `<p class="foot tight">有份：${esc(ctx.item.owners.join('、'))}（新增時填的），賣掉的錢照這個分。</p>`;
+  if (type === 'isell') h += `<p class="foot tight">有份：${esc(ctx.item.owners.join('、'))}（新增時填的），賣掉的錢照這個分。${S.own ? '錢先在你身上。' : ''}</p>`;
   if (type === 'ikeep') h += `<p class="foot tight">有份：${esc(ctx.item.owners.join('、'))}。留下的人照講好的價錢，把錢分給其他有份的人。</p>`;
   if (type === 'iscrap') h += `<p class="foot tight">在 ${esc(ctx.item.holder)} 身上，有份：${esc(ctx.item.owners.join('、'))}。報廢就是不賣也不分錢，收進「已處理」。</p>`;
   if (type === 'imove') h += `<p class="foot tight">現在在 ${esc(ctx.item.holder)} 身上。轉過去之後，賣掉的錢由新拿著的人分給有份的人。</p>`;
@@ -949,12 +963,12 @@ function formHTML(ctx) {
   } else if (L.to && !L.multi) {
     h += group('', `<div class="cell pick"><span class="k">${L.from}</span>${seg('from', fromList, d.from)}</div><div class="cell pick"><span class="k">${L.to}</span>${seg('to', NAMES, d.to[0] || '')}</div>`);
   } else {
-    h += group(L.from, `<div class="cell">${seg('from', fromList, d.from)}</div>`);
+    if (!S.own) h += group(L.from, `<div class="cell">${seg('from', fromList, d.from)}</div>`); // 只管自己那幾件的人：都在他自己身上，不用選
     if (L.to) h += group(L.to, checks('to', NAMES, d.to));
   }
   if (Q.show) h += group('', `<label class="cell field"><span class="k" id="f-qty-k">${Q.label}</span><input id="f-qty" type="text" inputmode="numeric" autocomplete="off" placeholder="0" value="${esc(d.qty)}"><span class="sfx" id="f-qty-u">${Q.u}</span></label>`, Q.max < 999 ? `還剩 ${Q.max} ${Q.u}` : '');
-  // 新增寶物：跟一件還沒處理完的一樣時，可以直接加到那件（出不出現由 refresh 決定）
-  if (type === 'loot') h += `<div id="f-merge-wrap" hidden>${group('', `<label class="cell sw"><span class="t" id="f-merge-t"></span><input type="checkbox" class="switch" id="f-merge"${d.merge === false ? '' : ' checked'}></label>`, '<span id="f-merge-f"></span>')}</div>`;
+  // 新增寶物、轉給別人：跟一件還沒處理完的一樣時，可以直接加到那件（出不出現由 refresh 決定）
+  if (type === 'loot' || type === 'imove') h += `<div id="f-merge-wrap" hidden>${group('', `<label class="cell sw"><span class="t" id="f-merge-t"></span><input type="checkbox" class="switch" id="f-merge"${d.merge === false ? '' : ' checked'}></label>`, '<span id="f-merge-f"></span>')}</div>`;
   if (!L.noMoney) {
     h += group(L.amt, `<div class="cell">${seg('cur', ['tb', 'nt'], d.cur, k => CUR[k])}</div>${Q.priced ? `<div class="cell" id="f-per-cell"${parseInt(d.qty, 10) >= 2 ? '' : ' hidden'}>${seg('per', ['all', 'each'], d.per ? 'each' : 'all', k => (k === 'all' ? '總價' : '每' + Q.u))}</div>` : ''}<div class="cell amt-cell"><input id="f-amt" type="text" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="${L.amt}" value="${esc(d.amt)}"><span class="u" id="f-unit">天幣</span></div><div class="cell"><div class="qchips" id="f-chips" data-cur="${d.cur}">${chipsHTML(d.cur)}</div></div>`, '<span id="f-amt-hint"></span>');
   }
@@ -968,7 +982,7 @@ function readForm(ctx) {
   const pick = n => [...f.querySelectorAll(`input[name="${n}"]:checked`)].map(x => x.value);
   const g = id => f.querySelector('#' + id);
   const L = LABELS[ctx.type];
-  d.from = ctx.type === 'iscrap' || ctx.type === 'imore' ? ctx.item.holder : L.me === 'from' ? S.as : (pick('from')[0] || '');
+  d.from = S.own ? S.as : ctx.type === 'iscrap' || ctx.type === 'imore' ? ctx.item.holder : L.me === 'from' ? S.as : (pick('from')[0] || '');
   if (L.to) d.to = L.me === 'to' ? [S.as] : pick('to');
   const k = pick('cur')[0]; if (k) d.cur = k;
   if (g('f-item')) d.item = g('f-item').value.trim();
@@ -993,6 +1007,9 @@ function draftEval(ctx) {
   }
   if (type === 'imove') {
     const left = leftOf(ctx.item);
+    // 對方身上有一件一樣的：加到那件，原本那件不換人（全部轉就收進已處理）
+    const m = d.merge === false ? null : sameAt(ctx);
+    if (m) return { ok: true, qty, merge: m, e: { type: 'move', from: ctx.item.holder, to: [d.from], qty, amt: 0, cur: 'tb', item, into: m.id }, prev: `「${item}」${qty < left ? '' : left > 1 ? '剩下的 ' : ''}${qty} ${Q.u}轉給 ${d.from}，加到原本那件，${d.from} 身上剩 ${leftOf(m) + qty} ${Q.u}${qty < left ? `；${ctx.item.holder} 身上還剩 ${left - qty} ${Q.u}` : ''}。誰有份不變，也不會動到錢。` };
     // 只轉一部分：轉過去的另外算一件，原本那件不換人
     if (qty < left) return { ok: true, qty, e: { type: 'move', from: ctx.item.holder, to: [d.from], qty, amt: 0, cur: 'tb', item }, prev: `「${item}」轉 ${qty} ${Q.u}給 ${d.from}，另外算一件；${ctx.item.holder} 身上還剩 ${left - qty} ${Q.u}。誰有份不變，也不會動到錢。` };
     return { ok: true, qty, e: { type: 'move', from: ctx.item.holder, to: [d.from], amt: 0, cur: 'tb', item }, prev: `「${item}」${left > 1 ? `剩下的 ${left} ${Q.u}` : ''}改成在 ${d.from} 身上。誰有份不變，也不會動到錢。` };
@@ -1065,12 +1082,16 @@ function refresh(ctx) {
   // 數量的字跟著東西名稱改（卷軸寫「張」）
   const Q = qtyInfo(ctx), qn = parseInt(d.qty, 10) || 0, many = Q.priced && qn >= 2;
   if (q('f-qty-k')) { q('f-qty-k').textContent = Q.label; q('f-qty-u').textContent = Q.u; }
-  // 新增寶物：有一件一樣的，就出現「加到原本那件」
+  // 新增寶物、轉給別人：有一件一樣的，就出現「加到原本那件」
   const mw = q('f-merge-wrap');
   if (mw) {
-    const m = sameLoot(d);
+    const mv = ctx.type === 'imove', m = mv ? sameAt(ctx) : sameLoot(d);
     mw.hidden = !m;
-    if (m) {
+    if (m && mv) {
+      const u = unitOf(m.name), n0 = leftOf(m), n = Q.show ? qn : 1;
+      q('f-merge-t').textContent = `加到原本那件（剩 ${n0} ${n >= 1 ? `→ ${n0 + n} ` : ''}${u}）`;
+      q('f-merge-f').textContent = `${m.holder} 身上已經有一件一樣的，${m.owners.length} 人有份。關掉就另外算一件。`;
+    } else if (m) {
       q('f-merge-t').textContent = `加到原本那件（${qn >= 1 ? `×${m.qty} → ×${m.qty + qn}` : `現在 ×${m.qty}`}）`;
       q('f-merge-f').textContent = `已經有一件一樣的：在 ${m.holder} 身上、${m.owners.length} 人有份、剩 ${leftOf(m)} ${unitOf(m.name)}。關掉就另外新增一件。`;
     }
@@ -1188,21 +1209,25 @@ function sheetHTML(ctx) {
       rows.push(kv('誰記的', i.seed ? `${i.by}（補記）` : `${i.by} · ${md(i.t)} ${hm(i.t)}`));
       const sf = splitFrom(i); // 從別人那件轉一部分過來的
       if (sf) rows.push(kv('從哪來', `${sf.from} 轉過來的`));
+      const ins = movesIn(i), inN = ins.reduce((s, e) => s + e.qty, 0); // 別人轉過來、加到這件的
       b += group('', rows.join(''));
       // 動作放在狀態下面、紀錄上面；常用的排前面：賣掉了、又打到了、報廢、轉給別人、留著自己用
       const acts = [];
       // 每個動作底下一行說明
       const actRow = (a, t, sub) => `<button class="cell tap act" type="button" data-act="${a}" data-item="${i.id}"><span class="main"><span class="t">${t}</span><span class="s">${sub}</span></span></button>`;
-      if (open && loot && mineItem(i)) acts.push(actRow('sell', '賣掉了', '賣到的錢，有份的人平分'), actRow('more', '又打到了', '同一批人又打到一樣的，加到這件的數量'), actRow('scrap', '報廢', '不值錢了或用不到，不賣也不分錢'), actRow('move', '轉給別人', '換別人拿著去賣，不動到錢'), actRow('keep', '留著自己用', '有份的人自己留下，講好價錢分給其他人'));
+      if (open && loot && mineItem(i) && ownIt(i)) acts.push(actRow('sell', '賣掉了', '賣到的錢，有份的人平分'), actRow('more', '又打到了', '同一批人又打到一樣的，加到這件的數量'), actRow('scrap', '報廢', '不值錢了或用不到，不賣也不分錢'), ...(S.own ? [] : [actRow('move', '轉給別人', '換別人拿著去賣，不動到錢')]), ...(S.own && !i.owners.some(isMe) ? [] : [actRow('keep', '留著自己用', S.own ? '自己留下，講好價錢分給其他有份的人' : '有份的人自己留下，講好價錢分給其他人')]));
       if (open && !loot && mineItem(i)) acts.push(`<button class="cell tap act" type="button" data-act="hand" data-item="${i.id}">已交給 ${esc(i.owners[0])}</button>`);
       if (acts.length) b += group('', acts.join(''));
       const mores = S.entries.filter(e => e.itemId === i.id && e.type === 'more' && !e.voided), addN = mores.reduce((s, e) => s + e.qty, 0);
-      if (mores.length) b += group('又打到紀錄', mores.map(e => `<button class="cell tap" type="button" data-act="rec" data-id="${e.id}"><span class="main"><span class="t">又打到 ${e.qty} ${u}</span><span class="s">${whenFull(e)} · ${esc(e.by)} 記的</span></span>${CHEV}</button>`).join(''), `新增時 ${i.qty - addN} ${u}，又打到 ${addN} ${u}，一共 ${i.qty} ${u}。`);
+      const adds = mores.concat(ins).sort((a, z) => (a.t < z.t ? -1 : 1));
+      if (adds.length) b += group(ins.length ? '加進來的紀錄' : '又打到紀錄', adds.map(e => `<button class="cell tap" type="button" data-act="rec" data-id="${e.id}"><span class="main"><span class="t">${e.type === 'move' ? `${esc(e.from)} 轉來` : '又打到'} ${e.qty} ${u}</span><span class="s">${whenFull(e)} · ${esc(e.by)} 記的</span></span>${CHEV}</button>`).join(''), `新增時 ${i.qty - addN - inN} ${u}${addN ? `，又打到 ${addN} ${u}` : ''}${inN ? `，轉來 ${inN} ${u}` : ''}，一共 ${i.qty} ${u}。`);
       if (ss.length) b += group('處理紀錄', ss.map(e => `<button class="cell tap" type="button" data-act="rec" data-id="${e.id}"><span class="main"><span class="t">${e.scrap ? '報廢' : e.kept ? `${esc(e.from)} 留著用` : '賣掉'} ${e.qty || 1} ${u}</span><span class="s">${whenFull(e)} · ${e.scrap ? '不分錢' : e.kept ? '講好的價錢' : `錢在 ${esc(e.from)} 身上`}</span></span><span class="s rr">${e.scrap ? '' : money(e.amt, e.cur) + perUnitLine(e)}</span>${CHEV}</button>`).join(''));
       const mvs = S.entries.filter(e => e.itemId === i.id && e.type === 'move' && !e.voided);
       if (mvs.length) b += group('轉手紀錄', mvs.map(e => `<button class="cell tap" type="button" data-act="rec" data-id="${e.id}"><span class="main"><span class="t">${esc(e.from)} → ${esc(e.to[0])}${e.qty > 0 ? ` ${e.qty} ${u}` : ''}</span><span class="s">${md(e.t)} ${hm(e.t)} · ${esc(e.by)} 記的</span></span>${CHEV}</button>`).join(''));
       if (canVoidItem(i)) b += group('', `<button class="cell tap danger" type="button" data-act="void" data-item="${i.id}">作廢這件物品</button>`);
+      else if (S.own) b += '';
       else if (sf && i.status !== 'void') b += `<p class="foot">這件是從 ${esc(sf.from)} 那件轉過來的。記錯了，到原本那件的轉手紀錄作廢。</p>`;
+      else if (ins.length && i.status !== 'void' && !ss.length && !movesOut(i).length) b += '<p class="foot">有別人轉過來的。要作廢整件，先作廢那幾筆轉手紀錄。</p>';
       return shell(esc(i.name), b, { left: '', right: '完成' });
     }
     case 'igroup': {
@@ -1239,8 +1264,9 @@ function sheetHTML(ctx) {
       if (waitingMe(e)) b += group('', `<button class="cell tap act" type="button" data-act="agree-yes" data-id="${e.id}">同意</button><button class="cell tap danger" type="button" data-act="agree-no" data-id="${e.id}">不同意</button>`, e.voidReq ? '同意了這筆才會作廢；不同意就維持原樣。' : '同意了才算進金額。不同意要寫原因，這筆會作廢，紀錄還是留著。');
       else if (waitingOthers(e)) b += group('', `<button class="cell tap danger" type="button" data-act="agree-back" data-id="${e.id}">撤回${e.voidReq ? '作廢' : '這筆'}</button>`, '對方還沒同意，撤回不用等對方。');
       else if (canVoidE(e)) b += group('', `<button class="cell tap danger" type="button" data-act="void" data-id="${e.id}">作廢這筆</button>`, '記錯了就作廢，作廢後不算數，但紀錄會留著，有關的人都看得到。');
+      else if (S.own && !isMe(e.by)) b += '';
       else if (moreLocked(e)) b += '<p class="foot">又打到的已經處理掉一部分。要作廢這筆，先作廢處理紀錄裡的幾筆。</p>';
-      else if (moveLocked(e)) b += '<p class="foot">轉過去的那件已經有紀錄了。要作廢這筆，先作廢那件的紀錄。</p>';
+      else if (moveLocked(e)) b += e.into ? '<p class="foot">轉過去的已經處理掉一部分。要作廢這筆，先作廢那件處理紀錄裡的幾筆。</p>' : '<p class="foot">轉過去的那件已經有紀錄了。要作廢這筆，先作廢那件的紀錄。</p>';
       else if (!e.voided && batchLocked(e)) b += '<p class="foot">已經結算了。要改這批，先作廢「代購結算」那筆。</p>';
       else if (!e.voided && orderLocked(e)) b += '<p class="foot">已經有收貨或結算紀錄。要作廢代購金，先把那些紀錄作廢。</p>';
       return shell(esc(typeLabel(e)), b, { left: '', right: '完成' });
@@ -1430,7 +1456,7 @@ function submitForm(ctx) {
       e.itemId = ctx.item.id;
     }
     payload.entries.push(e);
-    msg = doneMsg(e, `記好了：${title(e)}`);
+    msg = doneMsg(e, `記好了：${title(e)}` + (r.merge ? '，加到原本那件' : ''));
   }
   save(() => api('add', payload), msg, ctx.type === 'loot' ? 'items' : null, undoOf(payload));
 }
@@ -1485,8 +1511,9 @@ function render() {
   if (ready) {
     av.textContent = S.as.slice(0, 1);
     av.setAttribute('aria-label', `你是 ${S.as}`);
-    fab.dataset.type = t === 'items' ? 'loot' : '';
-    fab.setAttribute('aria-label', t === 'items' ? '新增寶物' : '新增');
+    const lootOnly = t === 'items' || S.own; // 只管自己那幾件的人，按＋直接新增寶物
+    fab.dataset.type = lootOnly ? 'loot' : '';
+    fab.setAttribute('aria-label', lootOnly ? '新增寶物' : '新增');
   }
   $('#ltText').textContent = titleOf(t);
   for (const b of document.querySelectorAll('.tab')) b.setAttribute('aria-current', b.dataset.tab === t ? 'page' : 'false');
