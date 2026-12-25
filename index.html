@@ -386,7 +386,7 @@ async function api(action, body) {
   return data;
 }
 function applyData(d) {
-  S.me = d.me; M = d.members; S.seen = { [d.me]: d.seen || '' }; S.admin = !!d.admin; S.ro = !!d.readonly; document.body.classList.toggle('ro', S.ro); S.own = !!d.own; document.body.classList.toggle('own', S.own); S.agree = d.agree !== false;
+  S.me = d.me; M = d.members; S.seen = { [d.me]: d.seen || '' }; S.admin = !!d.admin; S.ro = !!d.readonly; document.body.classList.toggle('ro', S.ro); S.own = !!d.own; document.body.classList.toggle('own', S.own); S.lootSelf = !!d.lootself; S.agree = d.agree !== false;
   AL = d.alias && typeof d.alias === 'object' ? d.alias : {};
   MG = new Set(Array.isArray(d.merged) ? d.merged.filter(a => Object.prototype.hasOwnProperty.call(AL, a)) : []);
   NAMES =M.flatMap(p => [p, ...Object.keys(AL).filter(a => AL[a] === p)]);
@@ -944,7 +944,8 @@ function qtyInfo(ctx) {
 }
 function formHTML(ctx) {
   const { type, d } = ctx, L = LABELS[type], Q = qtyInfo(ctx);
-  const fromList = type === 'ikeep' ? ctx.item.owners : type === 'imove' ? NAMES.filter(p => p !== ctx.item.holder) : NAMES;
+  // lootSelf：打到的寶物只能放在自己的角色身上
+  const fromList = type === 'loot' && S.lootSelf ? myChars() : type === 'ikeep' ? ctx.item.owners : type === 'imove' ? NAMES.filter(p => p !== ctx.item.holder) : NAMES;
   let h = '<form id="f" novalidate>';
   if (L.item) {
     const ph = type === 'order' || type === 'buy' ? '打幾個字找官方名稱，例：鎧甲' : '打幾個字找官方名稱，例：31樓';
@@ -1215,7 +1216,7 @@ function sheetHTML(ctx) {
       const acts = [];
       // 每個動作底下一行說明
       const actRow = (a, t, sub) => `<button class="cell tap act" type="button" data-act="${a}" data-item="${i.id}"><span class="main"><span class="t">${t}</span><span class="s">${sub}</span></span></button>`;
-      if (open && loot && mineItem(i) && ownIt(i)) acts.push(actRow('sell', '賣掉了', '賣到的錢，有份的人平分'), actRow('more', '又打到了', '同一批人又打到一樣的，加到這件的數量'), actRow('scrap', '報廢', '不值錢了或用不到，不賣也不分錢'), ...(S.own ? [] : [actRow('move', '轉給別人', '換別人拿著去賣，不動到錢')]), ...(S.own && !i.owners.some(isMe) ? [] : [actRow('keep', '留著自己用', S.own ? '自己留下，講好價錢分給其他有份的人' : '有份的人自己留下，講好價錢分給其他人')]));
+      if (open && loot && mineItem(i) && ownIt(i)) acts.push(actRow('sell', '賣掉了', '賣到的錢，有份的人平分'), ...(S.lootSelf && !isMe(i.holder) ? [] : [actRow('more', '又打到了', '同一批人又打到一樣的，加到這件的數量')]), actRow('scrap', '報廢', '不值錢了或用不到，不賣也不分錢'), ...(S.own ? [] : [actRow('move', '轉給別人', '換別人拿著去賣，不動到錢')]), ...(S.own && !i.owners.some(isMe) ? [] : [actRow('keep', '留著自己用', S.own ? '自己留下，講好價錢分給其他有份的人' : '有份的人自己留下，講好價錢分給其他人')]));
       if (open && !loot && mineItem(i)) acts.push(`<button class="cell tap act" type="button" data-act="hand" data-item="${i.id}">已交給 ${esc(i.owners[0])}</button>`);
       if (acts.length) b += group('', acts.join(''));
       const mores = S.entries.filter(e => e.itemId === i.id && e.type === 'more' && !e.voided), addN = mores.reduce((s, e) => s + e.qty, 0);
