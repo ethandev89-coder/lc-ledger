@@ -146,6 +146,9 @@ button.cell { border: 0; background: none; text-align: left; cursor: pointer; }
 .kv .v { flex: 1; min-width: 0; text-align: right; color: var(--label-2); }
 .kv .v.strong { color: var(--label); font-weight: 600; }
 .kv .shr { display: grid; grid-template-columns: max-content auto; justify-content: end; gap: 5px 16px; }
+.sumtop { justify-content: space-between; min-height: 56px; }
+.sumtop .k { min-width: 0; font-weight: 600; }
+.sumtop .v { flex: none; font-size: 24px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .shr span:nth-child(odd) { text-align: left; }
 .shr span:nth-child(even) { font-variant-numeric: tabular-nums; }
 .r { flex: none; margin-left: 4px; text-align: right; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -1188,7 +1191,9 @@ function calcBody(me, y) {
     const ps = S.entries.filter(e => !e.voided && e.cur === c).map(e => ({ e, d: pairDelta(e, me, y) })).filter(x => x.d).sort((a, z) => (a.e.t < z.e.t ? 1 : -1));
     if (!ps.length) continue;
     const tot = ps.reduce((s, x) => s + x.d, 0);
-    b += group(CUR[c], ps.map(({ e, d }) => `<button class="cell tap" type="button" data-act="rec" data-id="${e.id}"><span class="main"><span class="t">${esc(title(e))}</span><span class="s">${esc(sub(e))}</span></span><span class="r ${cls(d)}">${signed(d, c)}</span>${CHEV}</button>`).join('') + `<div class="cell kv"><span class="k">合計</span><span class="v strong ${cls(tot)}">${signed(tot, c)}</span></div>`, '＋ 是對方要給你的，− 是你要給對方的，合計就是首頁的數字。');
+    // 合計放最上面、直接寫誰要給誰：放最下面會被右下角的「＋」蓋住
+    const say = tot < 0 ? `你還要給 ${esc(y)}` : tot > 0 ? `${esc(y)} 還要給你` : `跟 ${esc(y)} 的${CUR[c]}結清了`;
+    b += group(CUR[c], `<div class="cell sumtop"><span class="k">${say}</span>${tot ? `<span class="v ${cls(tot)}">${money(Math.abs(tot), c)}</span>` : ''}</div>` + ps.map(({ e, d }) => `<button class="cell tap" type="button" data-act="rec" data-id="${e.id}"><span class="main"><span class="t">${esc(title(e))}</span><span class="s">${esc(sub(e))}</span></span><span class="r ${cls(d)}">${signed(d, c)}</span>${CHEV}</button>`).join(''));
   }
   return b;
 }
