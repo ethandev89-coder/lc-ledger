@@ -864,11 +864,11 @@ const doneAt = i => (i.kind === 'loot' ? salesOf(i).concat(movesOut(i)).reduce((
 
 /* ---------- 畫面：紀錄 ---------- */
 function vLog() {
-  // 最上面一排人名：點了只看跟那個人的每一筆和合計（跟首頁「明細」一樣），結清的人也看得到
-  const me = S.as, people = NAMES.filter(y => y !== me && S.entries.some(e => !e.voided && pairDelta(e, me, y)));
+  // 最上面一排人名：點了只看跟那個人的每一筆和合計（跟首頁「明細」一樣），結清的人也看得到；管理員點了看那個人的全部紀錄
+  const me = S.as, people = NAMES.filter(y => y !== me && !MG.has(y) && S.entries.some(e => (S.admin ? gotOf(e, y) || paidWith(e, y) : !e.voided && pairDelta(e, me, y))));
   if (!people.includes(S.logWith)) S.logWith = '';
   let h = people.length ? `<div class="qchips who">${['', ...people].map(y => `<button class="qchip${S.logWith === y ? ' on' : ''}" type="button" data-act="logwith" data-with="${esc(y)}">${y ? esc(y) : '全部'}</button>`).join('')}</div>` : '';
-  if (S.logWith) return h + calcBody(me, S.logWith);
+  if (S.logWith) return h + (S.admin ? personBody(me, S.logWith) : calcBody(me, S.logWith));
   const ev = events();
   if (!ev.length) h += group('', '<div class="cell"><span class="s">還沒有紀錄。</span></div>');
   let key = null, buf = [];
@@ -1194,6 +1194,36 @@ function calcBody(me, y) {
     // 合計放最上面、直接寫誰要給誰：放最下面會被右下角的「＋」蓋住
     const say = tot < 0 ? `你還要給 ${esc(y)}` : tot > 0 ? `${esc(y)} 還要給你` : `跟 ${esc(y)} 的${CUR[c]}結清了`;
     b += group(CUR[c], `<div class="cell sumtop"><span class="k">${say}</span>${tot ? `<span class="v ${cls(tot)}">${money(Math.abs(tot), c)}</span>` : ''}</div>` + ps.map(({ e, d }) => `<button class="cell tap" type="button" data-act="rec" data-id="${e.id}"><span class="main"><span class="t">${esc(title(e))}</span><span class="s">${esc(sub(e))}</span></span><span class="r ${cls(d)}">${signed(d, c)}</span>${CHEV}</button>`).join(''));
+  }
+  return b;
+}
+// 這筆讓某個人分到多少：賣掉的、別人留著自己用要分給他的。自己留著用的是東西，不算錢；報廢、作廢、還在等同意的不算
+function gotOf(e, y) {
+  if (e.voided || isPending(e) || e.type !== 'split' || e.scrap || (e.kept && purse(e.from) === purse(y))) return 0;
+  return [...shares(e)].reduce((s, [p, v]) => s + (purse(p) === purse(y) ? v : 0), 0);
+}
+// 跟某個人有關的還錢、借錢、代墊、代購結算（不管對方是誰）
+const paidWith = (e, y) => !e.voided && !isPending(e) && ['loan', 'repay', 'buy', 'oend'].includes(e.type) && !!e.amt && (purse(e.from) === purse(y) || purse(e.to[0]) === purse(y));
+// 管理員在紀錄頁點人名：那個人的全部紀錄，不只跟我之間的（別人的手機只收得到跟自己有關的，總額會不準，所以只給管理員）
+// 最上面是總共分到多少和還沒結清的；「分到的錢」每一筆加起來就是最上面的總額
+function personBody(me, y) {
+  const when = e => (e.seed ? '補記' : `${md(e.t)} ${hm(e.t)}`), byT = (a, z) => (a.e.t < z.e.t ? 1 : -1);
+  const row = (e, s, r, c) => `<button class="cell tap" type="button" data-act="rec" data-id="${e.id}"><span class="main"><span class="t">${esc(title(e))}</span><span class="s">${esc(s)}</span></span><span class="r${c}">${r}</span>${CHEV}</button>`;
+  let b = '';
+  for (const c of ['tb', 'nt']) {
+    const es = S.entries.filter(e => e.cur === c);
+    const got = es.map(e => ({ e, v: gotOf(e, y) })).filter(x => x.v).sort(byT), pays = es.filter(e => paidWith(e, y)).map(e => ({ e })).sort(byT);
+    if (!got.length && !pays.length) continue;
+    let top = `<div class="cell sumtop"><span class="main"><span class="k">${esc(y)} 總共分到</span><span class="s">賣掉 ${got.length} 筆</span></span><span class="v">${money(got.reduce((s, x) => s + x.v, 0), c)}</span></div>`;
+    for (const z of [me, ...NAMES.filter(p => p !== me && !MG.has(p))]) {
+      const d = z === y ? 0 : bal(z, y, c), mine = z === me;
+      if (!d) continue;
+      const say = d < 0 ? (mine ? `你還要給 ${y}` : `${z} 還要給 ${y}`) : mine ? `${y} 還要給你` : `${y} 還要給 ${z}`;
+      top += `<div class="cell"><span class="main s">${esc(say)}</span><span class="r${mine ? ' ' + cls(d) : ''}">${money(Math.abs(d), c)}</span></div>`;
+    }
+    b += group(CUR[c], top);
+    if (got.length) b += group('分到的錢', got.map(({ e, v }) => row(e, `${when(e)} · ${e.kept ? '講好' : '賣'} ${money(e.amt, c)}，${e.to.length} 人有份`, money(v, c), '')).join(''));
+    if (pays.length) b += group('還錢、借錢、代墊', pays.map(({ e }) => row(e, when(e), money(e.amt, c), ' dim')).join(''));
   }
   return b;
 }
